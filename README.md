@@ -7,6 +7,18 @@ npm run dev
 open http://localhost:3000
 ```
 
+## Checks
+
+```
+npm run build        # tsc, emits to dist/
+npm run check:routes # Hono CLI route listing
+```
+
+`check:routes` passes `-e ai -e @ai-sdk/openai -e @trigger.dev/sdk`: the Hono CLI
+bundles the app for ESM, and those packages `require()` Node builtins when they
+are imported, which the bundle cannot resolve. Add `-e <package>` for any new
+runtime dependency that fails with `Dynamic require of "..." is not supported`.
+
 ## Telegram AI bot
 
 Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET`, then point Telegram at the webhook (HTTPS is required for webhooks):
