@@ -7,7 +7,7 @@
     "build": "tsc",
     "start": "node dist/src/index.js",
     "hono": "node ./node_modules/@hono/cli/dist/cli.js",
-    "check:routes": "node ./node_modules/@hono/cli/dist/cli.js routes src/app.ts"
+    "check:routes": "node ./node_modules/@hono/cli/dist/cli.js routes src/app.ts -e ai -e @ai-sdk/openai -e @trigger.dev/sdk"
   },
   "engines": {
     "node": ">=22.12"
@@ -17,16 +17,25 @@
     "@hono/node-server": "^2.1.11",
     "@neon/config": "^1.14.7",
     "@neon/env": "^2.1.10",
-    "@trigger.dev/sdk": "4.8.10",
+    "@trigger.dev/sdk": "4.9.1",
     "ai": "^7.0.181",
     "dotenv": "^18.0.10",
     "hono": "^4.13.22"
   },
   "devDependencies": {
     "@hono/cli": "1.0.0-rc.9",
-    "@trigger.dev/build": "4.8.10",
+    "@trigger.dev/build": "4.9.1",
     "@types/node": "^26.6.10",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
+  },
+  "overrides": {
+    "tsconfck": {
+      "typescript": "$typescript"
+    }
+  },
+  "allowScripts": {
+    "esbuild@0.25.12": true,
+    "esbuild@0.28.2": true
   }
 }
