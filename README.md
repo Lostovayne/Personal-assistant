@@ -39,6 +39,16 @@ local dotenv file for `trigger dev`):
 - `KODEKLOUD_API_KEY`: KODEKLOUD API key.
 - `KODEKLOUD_BASE_URL`: default `https://api.ai.kodekloud.com/v1`.
 - `KODEKLOUD_MODEL`: default `tencent/hy4-flash`.
+- `FIRECRAWL_API_KEY`: live web lookup for the agent (search, scrape, crawl,
+  deep research). Without it the web tools reply that the lookup is
+  unavailable and the bot keeps answering from the conversation alone.
+  Set it in the Trigger.dev environment for deployed workers, not only
+  locally. Tool results are capped and deep research is credit-capped.
+
+The agent picks the web tools itself from the system prompt in
+`src/trigger/telegram.ts` (tools in `src/trigger/firecrawl-tools.ts`): live
+prices, availability, news, listings, and page reads are looked up
+proactively; the underlying provider is never named to the user.
 
 The webhook signing secret is not read at runtime: this app never compares it. It lives on the
 endpoint inside Trigger.dev, which verifies every delivery before the agent sees it.
