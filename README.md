@@ -57,14 +57,17 @@ Telegram needs an HTTPS URL, so the endpoint must be deployed (or served by `tri
 2. Read the endpoint's **Webhook URL**. It is stable per endpoint, and you can get it from the
    project's **Webhooks** page or, without opening the dashboard, through the Trigger.dev MCP
    server (`list_webhook_endpoints`, environment `prod`).
-3. Make sure the endpoint has a signing secret. Either use **Generate secret** on the endpoint's
-   Settings tab, or let the CLI generate one and save it to your env file:
+3. Make sure the endpoint has a signing secret, and keep the exact value. Either use **Generate
+   secret** on the endpoint's Settings tab (copy the value it shows), or let the CLI generate one
+   and save it to your env file:
 
    ```
    npx trigger.dev webhooks generate-secret telegram
    ```
 
-   Every delivery is rejected while the endpoint has no secret.
+   The CLI stores it as `TRIGGER_TELEGRAM_WEBHOOK_SECRET`. Every delivery is rejected while the
+   endpoint has no secret, and a `secret_token` that does not match it is rejected just as
+   strictly.
 4. Register the URL with Telegram. `setWebhook` supersedes whatever URL the bot had before, so an
    older webhook does not need to be deleted first:
 
@@ -75,6 +78,11 @@ Telegram needs an HTTPS URL, so the endpoint must be deployed (or served by `tri
      -d 'allowed_updates=["message"]' \
      -d "drop_pending_updates=true"
    ```
+
+   Substitute the dashboard value from step 3 if that is the path you took: the variable only
+   exists after the CLI generated the secret. Sending an empty `secret_token` still returns
+   `ok: true` and still registers the webhook, and then every delivery is rejected as
+   unauthorized.
 
 5. Confirm what Telegram has stored:
 
