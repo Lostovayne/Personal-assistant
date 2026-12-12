@@ -97,7 +97,12 @@ Telegram needs an HTTPS URL, so the endpoint must be deployed (or served by `tri
 A text message starts a turn; other updates (photos, stickers, joins) are acknowledged and run
 nothing. Replies are split at Telegram's 4096-character limit.
 
-If deliveries are rejected as unauthorized after step 6, the endpoint is not finding Telegram's
-header: replace the source's `fieldName` reading with `{ scheme: "url-secret", placement: "query",
-paramName: "secret" }` in `src/trigger/telegram.ts` and register the URL with `?secret=<signing
-secret>` appended.
+The `shared-secret` header scheme is the path in use, and it works: a delivery carrying
+`x-telegram-bot-api-secret-token` verifies against the endpoint's signing secret and reaches
+`telegram-agent`. If deliveries come back rejected as unauthorized, the cause is a mismatch
+between the two secrets, not the scheme. Set the same value on the endpoint and in the
+`setWebhook` call, then register the URL again.
+
+Do not move the secret into the URL as a query parameter: it would be stored by Telegram, served
+back by `getWebhookInfo` to anyone holding the bot token, and written into proxy and access logs
+along the path. Keep it in the header, where Telegram puts it.
