@@ -21,18 +21,75 @@ runtime dependency that fails with `Dynamic require of "..." is not supported`.
 
 ## Telegram AI bot
 
-Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET`, then point Telegram at the webhook (HTTPS is required for webhooks):
+Telegram is a chat frontend for a Trigger.dev chat agent. Telegram calls a Trigger.dev-hosted
+webhook endpoint, the endpoint verifies the delivery and routes it to the `telegram-agent` chat
+agent, and the agent posts its answer back into the same Telegram chat
+(`src/trigger/telegram.ts`).
 
-```
-curl "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/setWebhook" \
-  -d "url=https://your-domain.example/telegram/webhook" \
-  -d "secret_token=$TELEGRAM_WEBHOOK_SECRET"
-```
+Conversation memory is the agent's built-in transcript storage: Trigger.dev keeps one session
+snapshot per Telegram chat and replays it into every turn, so there is no database to run. The
+session is keyed by the Telegram chat id, so a chat continues where it left off.
 
-The bot generates an AI reply for any text message through the KODEKLOUD OpenAI-compatible endpoint (AI SDK v7, `@ai-sdk/openai`). Configure:
+### Environment
 
+Read by the Trigger.dev worker, so they belong in the Trigger.dev environment (dashboard, or your
+local dotenv file for `trigger dev`):
+
+- `TELEGRAM_BOT_TOKEN`: bot token from @BotFather.
 - `KODEKLOUD_API_KEY`: KODEKLOUD API key.
 - `KODEKLOUD_BASE_URL`: default `https://api.ai.kodekloud.com/v1`.
 - `KODEKLOUD_MODEL`: default `tencent/hy4-flash`.
 
-Requests without the matching `X-Telegram-Bot-Api-Secret-Token` header are rejected. If AI generation fails, the handler responds `502`.
+The webhook signing secret is not read at runtime: this app never compares it. It lives on the
+endpoint inside Trigger.dev, which verifies every delivery before the agent sees it.
+`webhooks generate-secret` additionally stores a copy in the env file as
+`TRIGGER_TELEGRAM_WEBHOOK_SECRET`, and that copy exists for one purpose only: passing it to
+`setWebhook` as `secret_token`. Editing it in the env file changes nothing; rotating the secret in
+Trigger.dev requires registering the new value with Telegram again.
+
+### Registering the webhook with Telegram
+
+Telegram needs an HTTPS URL, so the endpoint must be deployed (or served by `trigger dev`) first.
+
+1. Deploy the tasks, or run `npx trigger.dev dev`, and wait for the CLI to scan the `telegram`
+   endpoint. Use the CLI version that matches the installed `@trigger.dev/sdk`: a mismatched CLI is
+   rejected by the deploy.
+2. Read the endpoint's **Webhook URL**. It is stable per endpoint, and you can get it from the
+   project's **Webhooks** page or, without opening the dashboard, through the Trigger.dev MCP
+   server (`list_webhook_endpoints`, environment `prod`).
+3. Make sure the endpoint has a signing secret. Either use **Generate secret** on the endpoint's
+   Settings tab, or let the CLI generate one and save it to your env file:
+
+   ```
+   npx trigger.dev webhooks generate-secret telegram
+   ```
+
+   Every delivery is rejected while the endpoint has no secret.
+4. Register the URL with Telegram. `setWebhook` supersedes whatever URL the bot had before, so an
+   older webhook does not need to be deleted first:
+
+   ```
+   curl "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/setWebhook" \
+     -d "url=<webhook url from step 2>" \
+     -d "secret_token=$TRIGGER_TELEGRAM_WEBHOOK_SECRET" \
+     -d 'allowed_updates=["message"]' \
+     -d "drop_pending_updates=true"
+   ```
+
+5. Confirm what Telegram has stored:
+
+   ```
+   curl "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/getWebhookInfo"
+   ```
+
+   Check `url`, that `pending_update_count` drains, and that `last_error_message` is absent.
+6. Send the bot a direct message. The delivery appears on the endpoint's **Deliveries** tab, the
+   run is under the `telegram-agent` task, and the answer arrives in the Telegram chat.
+
+A text message starts a turn; other updates (photos, stickers, joins) are acknowledged and run
+nothing. Replies are split at Telegram's 4096-character limit.
+
+If deliveries are rejected as unauthorized after step 6, the endpoint is not finding Telegram's
+header: replace the source's `fieldName` reading with `{ scheme: "url-secret", placement: "query",
+paramName: "secret" }` in `src/trigger/telegram.ts` and register the URL with `?secret=<signing
+secret>` appended.
