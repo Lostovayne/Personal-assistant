@@ -46,6 +46,8 @@ test("system prompt routes live lookups without naming providers", () => {
   assert.doesNotMatch(TELEGRAM_SYSTEM_PROMPT, /firecrawl|alexandria/i);
   assert.match(TELEGRAM_SYSTEM_PROMPT, /webResearch/);
   assert.match(TELEGRAM_SYSTEM_PROMPT, /ticket prices/i);
+  assert.match(TELEGRAM_SYSTEM_PROMPT, /weather/i);
+  assert.match(TELEGRAM_SYSTEM_PROMPT, /never claim you lack internet/i);
   assert.match(TELEGRAM_SYSTEM_PROMPT, /user's language/);
 });
 
