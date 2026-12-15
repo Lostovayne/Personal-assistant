@@ -2,6 +2,16 @@
 
 Run `npx hono --help` first, and use the CLI instead of a dev server.
 
+## Work-unit commits (standing rule)
+
+Commit by completed section or functionality, not by accumulated batch:
+
+- As soon as a section/functionality is finished and its checks pass, make ONE work-unit commit for it — do not wait for more changes to pile up.
+- Each work-unit commit carries only its own files: the behavior, its tests, and its docs together. Never stage unrelated work-in-progress into it; leave pre-existing unrelated changes untouched.
+- Use a Conventional Commit subject (`feat:`, `fix:`, `docs:`, `chore:`...) and never add `Co-Authored-By` or AI attribution.
+- If a unit grows past roughly 400 authored changed lines, split it at a coherent behavior boundary before committing.
+- Committing is not publishing: push, PR creation, and merge remain explicit user decisions unless the user asked for them.
+
 <!-- TRIGGER.DEV SKILLS START -->
 ## Trigger.dev agent skills
 
