@@ -12,11 +12,13 @@ Objective: codify work-unit commits, improve the GitHub remote (description + to
 
 | ID | Specs | Route | Commit | State |
 | --- | --- | --- | --- | --- |
-| T1 | S1 | inline: work-unit commit rule in AGENTS.md | pending | pending |
-| T2 | S1 | inline: GitHub description + topics via gh | n/a (remote metadata) | pending |
-| T3 | S1 | inline: professional README rewrite, preserving verified Telegram/webhook facts | pending | pending |
-| T4 | S1 | inline: verify (build/test/routes/readback), commit per unit, push to main | pending | pending |
+| T1 | S1 | inline: work-unit commit rule in AGENTS.md | cf6925b | done |
+| T2 | S1 | inline: GitHub description + topics via gh (incl. `daytona` added at user request) | n/a (remote metadata, verified with gh repo view) | done |
+| T3 | S1 | inline: professional README rewrite, preserving verified Telegram/webhook facts | this commit | done |
+| T4 | S1 | inline: verify (build/test/routes/readback), commit per unit, push to main | this commit | done |
 
 ## Log
 
 - L1: User request above (S1), 2026-12-14. Preserve pre-existing unrelated WIP (package.json @daytona/sdk + scripts/daytona-hello.ts): never staged in these commits.
+- L2: User added Daytona to the GitHub topics (2026-12-14): topic `daytona` added and verified via `gh repo view` (14 topics total). Note: Daytona code is still uncommitted WIP at this point.
+- L3: Verification 2026-12-14: `npm run build` exit 0, `npm test` 6/6 pass, `npm run check:routes` exit 0 (/, /marco, /test/ai).

@@ -1,87 +1,99 @@
+# Personal Assistant
+
+> A personal AI assistant on Telegram — a durable Trigger.dev `chat.agent` built with the Vercel AI SDK, with proactive live web lookups for prices, availability, news, listings, and page reads.
+
+Telegram is the chat frontend. A Trigger.dev-hosted webhook verifies each delivery, routes it to the `telegram-agent`, and the agent posts its answer back into the same chat. Conversation memory is the agent's built-in transcript storage — one durable session per Telegram chat — so there is no database to run.
+
+## Features
+
+- **Durable Telegram conversations** — one session per chat id; Trigger.dev replays the transcript into every turn, so a chat continues where it left off.
+- **Proactive live web lookup** — the agent searches, scrapes, maps, and crawls the web on its own for current facts (prices, deals, flights and hotels, restaurant availability, weather, listings, job postings, page contents), cites its sources, and never presents remembered data as if it were just checked. Tool results are capped and deep research is credit-capped (`src/trigger/firecrawl-tools.ts`).
+- **Signed webhook delivery** — Telegram authenticates with a shared-secret header; Trigger.dev verifies every delivery before the agent sees it, and the Telegram `update_id` is the idempotency key against retries.
+- **Chat-safe replies** — plain chat text in the user's language, split at Telegram's 4096-character limit; non-text updates (photos, stickers, joins) are acknowledged and run nothing.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    TG[Telegram chat] -->|message update| WH[Trigger.dev webhook<br/>shared-secret verification]
+    WH --> AG[telegram-agent<br/>chat.agent]
+    AG --> M[Model via AI SDK<br/>OpenAI-compatible endpoint]
+    AG -->|live lookups| WEB[Web search / scrape / crawl / research]
+    AG -->|reply, split at 4096 chars| TG
+    AG -.->|transcript per chat id| ST[(Trigger.dev session storage)]
 ```
+
+| Path | Role |
+| --- | --- |
+| `src/app.ts` | Hono app: `/`, `/marco`, and a temporary `/test/ai` diagnostic route |
+| `src/index.ts` | Serves the Hono app locally (`PORT`, default 3000) |
+| `src/trigger/telegram.ts` | Webhook endpoint, Telegram channel, system prompt, and the `telegram-agent` |
+| `src/trigger/firecrawl-tools.ts` | Bounded live-web tools exposed to the agent |
+| `src/trigger/generate-text.ts` | Helper behind the temporary `/test/ai` route |
+| `trigger.config.ts` | Trigger.dev project config (Node 24 runtime, retries, task dirs) |
+| `tests/` | Node test suite (`tsx --test`) |
+
+## Quick start
+
+**Prerequisites:** Node.js >= 22.12, npm, a Trigger.dev project, a Telegram bot token (from [@BotFather](https://t.me/BotFather)), a model API key, and optionally a Firecrawl API key for live lookups.
+
+```bash
 npm install
-npm run dev
+cp .env.example .env   # fill in your keys — never commit .env
+npm run build          # type-check (tsc, emits to dist/)
+npm test               # test suite
+npm run dev            # Hono server on http://localhost:3000
 ```
 
-```
-open http://localhost:3000
-```
+To run the Telegram agent locally against a real webhook, start the Trigger.dev dev server instead and follow [Registering the webhook with Telegram](#registering-the-webhook-with-telegram):
 
-## Checks
-
-```
-npm run build        # tsc, emits to dist/
-npm run check:routes # Hono CLI route listing
+```bash
+npx trigger.dev dev
 ```
 
-`check:routes` passes `-e ai -e @ai-sdk/openai -e @trigger.dev/sdk`: the Hono CLI
-bundles the app for ESM, and those packages `require()` Node builtins when they
-are imported, which the bundle cannot resolve. Add `-e <package>` for any new
-runtime dependency that fails with `Dynamic require of "..." is not supported`.
+Use the Trigger.dev CLI version matching the installed `@trigger.dev/sdk`: a mismatched CLI is rejected by the deploy.
 
-## Telegram AI bot
+## Environment variables
 
-Telegram is a chat frontend for a Trigger.dev chat agent. Telegram calls a Trigger.dev-hosted
-webhook endpoint, the endpoint verifies the delivery and routes it to the `telegram-agent` chat
-agent, and the agent posts its answer back into the same Telegram chat
-(`src/trigger/telegram.ts`).
+Read by the Trigger.dev worker, so they belong in the Trigger.dev environment (dashboard for deployed workers, your local dotenv file for `trigger dev`). See [`.env.example`](.env.example) for a template.
 
-Conversation memory is the agent's built-in transcript storage: Trigger.dev keeps one session
-snapshot per Telegram chat and replays it into every turn, so there is no database to run. The
-session is keyed by the Telegram chat id, so a chat continues where it left off.
+| Variable | Required | Default | Purpose |
+| --- | --- | --- | --- |
+| `TELEGRAM_BOT_TOKEN` | Yes | — | Bot token from @BotFather; used to post replies |
+| `KODEKLOUD_API_KEY` | Yes | — | Model API key (OpenAI-compatible endpoint) |
+| `KODEKLOUD_BASE_URL` | No | `https://api.ai.kodekloud.com/v1` | Model endpoint base URL |
+| `KODEKLOUD_MODEL` | No | `tencent/hy4-flash` | Model id |
+| `FIRECRAWL_API_KEY` | For live lookups | — | Enables web search/scrape/crawl/research; without it the web tools reply that lookup is unavailable and the bot answers from the conversation alone |
+| `PORT` | No | `3000` | Local Hono server port (`npm run dev`) |
 
-### Environment
+## Scripts
 
-Read by the Trigger.dev worker, so they belong in the Trigger.dev environment (dashboard, or your
-local dotenv file for `trigger dev`):
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | Hono server with reload (`tsx watch src/index.ts`) |
+| `npm run build` | Type-check and emit to `dist/` (`tsc`) |
+| `npm test` | Test suite (`tsx --test tests/*.test.ts`) |
+| `npm run check:routes` | List Hono routes via the Hono CLI |
+| `npm start` | Run the built server (`node dist/src/index.js`) |
 
-- `TELEGRAM_BOT_TOKEN`: bot token from @BotFather.
-- `KODEKLOUD_API_KEY`: KODEKLOUD API key.
-- `KODEKLOUD_BASE_URL`: default `https://api.ai.kodekloud.com/v1`.
-- `KODEKLOUD_MODEL`: default `tencent/hy4-flash`.
-- `FIRECRAWL_API_KEY`: live web lookup for the agent (search, scrape, crawl,
-  deep research). Without it the web tools reply that the lookup is
-  unavailable and the bot keeps answering from the conversation alone.
-  Set it in the Trigger.dev environment for deployed workers, not only
-  locally. Tool results are capped and deep research is credit-capped.
+> `check:routes` passes `-e ai -e @ai-sdk/openai -e @trigger.dev/sdk`: the Hono CLI bundles the app for ESM, and those packages `require()` Node builtins when imported, which the bundle cannot resolve. Add `-e <package>` for any new runtime dependency that fails with `Dynamic require of "..." is not supported`.
 
-The agent picks the web tools itself from the system prompt in
-`src/trigger/telegram.ts` (tools in `src/trigger/firecrawl-tools.ts`): live
-prices, availability, news, listings, and page reads are looked up
-proactively; the underlying provider is never named to the user.
-
-The webhook signing secret is not read at runtime: this app never compares it. It lives on the
-endpoint inside Trigger.dev, which verifies every delivery before the agent sees it.
-`webhooks generate-secret` additionally stores a copy in the env file as
-`TRIGGER_TELEGRAM_WEBHOOK_SECRET`, and that copy exists for one purpose only: passing it to
-`setWebhook` as `secret_token`. Editing it in the env file changes nothing; rotating the secret in
-Trigger.dev requires registering the new value with Telegram again.
-
-### Registering the webhook with Telegram
+## Registering the webhook with Telegram
 
 Telegram needs an HTTPS URL, so the endpoint must be deployed (or served by `trigger dev`) first.
 
-1. Deploy the tasks, or run `npx trigger.dev dev`, and wait for the CLI to scan the `telegram`
-   endpoint. Use the CLI version that matches the installed `@trigger.dev/sdk`: a mismatched CLI is
-   rejected by the deploy.
-2. Read the endpoint's **Webhook URL**. It is stable per endpoint, and you can get it from the
-   project's **Webhooks** page or, without opening the dashboard, through the Trigger.dev MCP
-   server (`list_webhook_endpoints`, environment `prod`).
-3. Make sure the endpoint has a signing secret, and keep the exact value. Either use **Generate
-   secret** on the endpoint's Settings tab (copy the value it shows), or let the CLI generate one
-   and save it to your env file:
+1. Deploy the tasks, or run `npx trigger.dev dev`, and wait for the CLI to scan the `telegram` endpoint.
+2. Read the endpoint's **Webhook URL**. It is stable per endpoint, and you can get it from the project's **Webhooks** page or, without opening the dashboard, through the Trigger.dev MCP server (`list_webhook_endpoints`, environment `prod`).
+3. Make sure the endpoint has a signing secret, and keep the exact value. Either use **Generate secret** on the endpoint's Settings tab (copy the value it shows), or let the CLI generate one and save it to your env file:
 
-   ```
+   ```bash
    npx trigger.dev webhooks generate-secret telegram
    ```
 
-   The CLI stores it as `TRIGGER_TELEGRAM_WEBHOOK_SECRET`. Every delivery is rejected while the
-   endpoint has no secret, and a `secret_token` that does not match it is rejected just as
-   strictly.
-4. Register the URL with Telegram. `setWebhook` supersedes whatever URL the bot had before, so an
-   older webhook does not need to be deleted first:
+   The CLI stores it as `TRIGGER_TELEGRAM_WEBHOOK_SECRET`. Every delivery is rejected while the endpoint has no secret, and a `secret_token` that does not match it is rejected just as strictly.
+4. Register the URL with Telegram. `setWebhook` supersedes whatever URL the bot had before, so an older webhook does not need to be deleted first:
 
-   ```
+   ```bash
    curl "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/setWebhook" \
      -d "url=<webhook url from step 2>" \
      -d "secret_token=$TRIGGER_TELEGRAM_WEBHOOK_SECRET" \
@@ -89,30 +101,22 @@ Telegram needs an HTTPS URL, so the endpoint must be deployed (or served by `tri
      -d "drop_pending_updates=true"
    ```
 
-   Substitute the dashboard value from step 3 if that is the path you took: the variable only
-   exists after the CLI generated the secret. Sending an empty `secret_token` still returns
-   `ok: true` and still registers the webhook, and then every delivery is rejected as
-   unauthorized.
-
+   Substitute the dashboard value from step 3 if that is the path you took: the variable only exists after the CLI generated the secret. Sending an empty `secret_token` still returns `ok: true` and still registers the webhook, and then every delivery is rejected as unauthorized.
 5. Confirm what Telegram has stored:
 
-   ```
+   ```bash
    curl "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/getWebhookInfo"
    ```
 
    Check `url`, that `pending_update_count` drains, and that `last_error_message` is absent.
-6. Send the bot a direct message. The delivery appears on the endpoint's **Deliveries** tab, the
-   run is under the `telegram-agent` task, and the answer arrives in the Telegram chat.
+6. Send the bot a direct message. The delivery appears on the endpoint's **Deliveries** tab, the run is under the `telegram-agent` task, and the answer arrives in the Telegram chat.
 
-A text message starts a turn; other updates (photos, stickers, joins) are acknowledged and run
-nothing. Replies are split at Telegram's 4096-character limit.
+### Webhook security notes
 
-The `shared-secret` header scheme is the path in use, and it works: a delivery carrying
-`x-telegram-bot-api-secret-token` verifies against the endpoint's signing secret and reaches
-`telegram-agent`. If deliveries come back rejected as unauthorized, the cause is a mismatch
-between the two secrets, not the scheme. Set the same value on the endpoint and in the
-`setWebhook` call, then register the URL again.
+- The webhook signing secret is not read at runtime: this app never compares it. It lives on the endpoint inside Trigger.dev, which verifies every delivery before the agent sees it. `TRIGGER_TELEGRAM_WEBHOOK_SECRET` in the env file exists for one purpose only: passing it to `setWebhook` as `secret_token`. Editing it in the env file changes nothing; rotating the secret in Trigger.dev requires registering the new value with Telegram again.
+- The `shared-secret` header scheme is the path in use, and it works: a delivery carrying `x-telegram-bot-api-secret-token` verifies against the endpoint's signing secret and reaches `telegram-agent`. If deliveries come back rejected as unauthorized, the cause is a mismatch between the two secrets, not the scheme. Set the same value on the endpoint and in the `setWebhook` call, then register the URL again.
+- Do not move the secret into the URL as a query parameter: it would be stored by Telegram, served back by `getWebhookInfo` to anyone holding the bot token, and written into proxy and access logs along the path. Keep it in the header, where Telegram puts it.
 
-Do not move the secret into the URL as a query parameter: it would be stored by Telegram, served
-back by `getWebhookInfo` to anyone holding the bot token, and written into proxy and access logs
-along the path. Keep it in the header, where Telegram puts it.
+## Stack
+
+TypeScript · Node.js 22+ · [Hono](https://hono.dev) · [Trigger.dev](https://trigger.dev) (`chat.agent`, webhooks) · [Vercel AI SDK](https://ai-sdk.dev) · [Firecrawl](https://firecrawl.dev) · Zod
