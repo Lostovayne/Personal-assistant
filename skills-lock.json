@@ -1,37 +1,44 @@
 {
-  "version": 2,
   "skills": {
     "ai-sdk": {
-      "source": "vercel/ai",
       "commit": "a8f0e9dc55d73f2237759abd263da6ae674de523",
-      "sourceType": "github",
+      "computedHash": "59cd2dc82c5458f2819992fc3d27204ed16edfc9170870c6f8f04c44bac17772",
       "skillPath": "skills/ai-sdk/SKILL.md",
-      "computedHash": "59cd2dc82c5458f2819992fc3d27204ed16edfc9170870c6f8f04c44bac17772"
+      "source": "vercel/ai",
+      "sourceType": "github"
+    },
+    "daytona": {
+      "commit": "bb89d79f887abee9545fd7bbad0f8253bad77734",
+      "computedHash": "5b93ecc8b27a53d53ae4e12eb4c0b58683b2e376e984ada1c3bcaa8ba0dfa07b",
+      "skillPath": "skills/daytona/SKILL.md",
+      "source": "daytona/skills",
+      "sourceType": "github"
     },
     "hono": {
-      "source": "honojs/skills",
-      "sourceType": "github",
+      "computedHash": "b9aa6ed86fce02216f2f43c4b5c651ba0055f0785a568d84fc446721fc832172",
       "skillPath": "skills/hono/SKILL.md",
-      "computedHash": "b9aa6ed86fce02216f2f43c4b5c651ba0055f0785a568d84fc446721fc832172"
+      "source": "honojs/skills",
+      "sourceType": "github"
     },
     "hono-jsx": {
-      "source": "honojs/skills",
-      "sourceType": "github",
+      "computedHash": "1654a017075171f1c22809bd897bfe2eb698129ec67664511825448c3d897d27",
       "skillPath": "skills/hono-jsx/SKILL.md",
-      "computedHash": "1654a017075171f1c22809bd897bfe2eb698129ec67664511825448c3d897d27"
+      "source": "honojs/skills",
+      "sourceType": "github"
     },
     "hono-void": {
-      "source": "honojs/skills",
-      "sourceType": "github",
+      "computedHash": "c3204abed1d0a65d245080431f683650171e685f2b81ab86522547d1691aa4ea",
       "skillPath": "skills/hono-void/SKILL.md",
-      "computedHash": "c3204abed1d0a65d245080431f683650171e685f2b81ab86522547d1691aa4ea"
+      "source": "honojs/skills",
+      "sourceType": "github"
     },
     "migrate-ai-sdk-v6-to-v7": {
-      "source": "vercel/ai",
       "commit": "a8f0e9dc55d73f2237759abd263da6ae674de523",
-      "sourceType": "github",
+      "computedHash": "1b2e1de680feb538876987eaa8bbbb137c697a6eb841e38f8bd0d6a7dd5b19d3",
       "skillPath": "skills/migrate-ai-sdk-v6-to-v7/SKILL.md",
-      "computedHash": "1b2e1de680feb538876987eaa8bbbb137c697a6eb841e38f8bd0d6a7dd5b19d3"
+      "source": "vercel/ai",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }
