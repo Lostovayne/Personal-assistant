@@ -1,20 +1,40 @@
 import { createOpenAI } from "@ai-sdk/openai";
-import { stepCountIs } from "ai";
+import { stepCountIs, type UIMessage } from "ai";
 import { webhooks } from "@trigger.dev/sdk";
 import { chat } from "@trigger.dev/sdk/ai";
 import { firecrawlTools } from "./firecrawl-tools.js";
+import { sandboxTools } from "./daytona-tools.js";
+import { collectAttachments, getAttachment, type AttachmentDescriptor } from "./attachments.js";
+import { downloadTelegramFile, telegramFileUrl } from "./telegram-files.js";
 
 /**
  * Telegram Bot API updates we care about. With `allowed_updates = ["message"]` on the
  * webhook, every delivery carries a `message`; the field stays optional so a delivery of
  * any other kind is a no-op instead of a crash.
  */
+type TelegramPhotoSize = {
+  file_id: string;
+  file_unique_id: string;
+  width: number;
+  height: number;
+  file_size?: number;
+};
+
 type TelegramUpdate = {
   update_id: number;
   message?: {
     message_id: number;
     date: number;
     text?: string;
+    caption?: string;
+    document?: {
+      file_id: string;
+      file_unique_id: string;
+      file_name?: string;
+      mime_type?: string;
+      file_size?: number;
+    };
+    photo?: TelegramPhotoSize[];
     from?: { id: number; is_bot: boolean; first_name: string };
     chat: { id: number; type: string };
   };
@@ -92,6 +112,104 @@ async function sendTelegramMessage(chatId: number, text: string): Promise<number
 }
 
 /**
+ * Parse a Telegram message update into the turn's user message: the text (or
+ * the media caption) as a text part, plus a file part for an attached document
+ * or photo. File parts carry a synthetic owned URL (see telegram-files.ts);
+ * the bot token never reaches the model or the transcript, and the channel's
+ * download() resolves the real bytes for the model call.
+ *
+ * Returns "" when the update carries neither text nor a file — an empty
+ * inbound runs no turn (stickers, joins, service updates).
+ */
+export function parseTelegramInbound(
+  update: TelegramUpdate,
+): { message: UIMessage; externalUserId?: string; externalMessageId?: string } | "" {
+  const message = update.message;
+  if (!message) return "";
+
+  const parts: UIMessage["parts"] = [];
+  const text = message.text ?? message.caption;
+  if (text && text.trim().length > 0) {
+    parts.push({ type: "text", text });
+  }
+
+  if (message.document?.file_id) {
+    const filename = message.document.file_name ?? "file";
+    const mediaType = message.document.mime_type ?? "application/octet-stream";
+    parts.push({
+      type: "file",
+      mediaType,
+      filename,
+      url: telegramFileUrl(message.document.file_id, filename, mediaType),
+    });
+  } else if (message.photo && message.photo.length > 0) {
+    // Telegram sends several sizes of the same photo; the last is the largest.
+    const largest = message.photo[message.photo.length - 1];
+    if (largest?.file_id) {
+      const filename = "photo-" + message.message_id + ".jpg";
+      parts.push({
+        type: "file",
+        mediaType: "image/jpeg",
+        filename,
+        url: telegramFileUrl(largest.file_id, filename, "image/jpeg"),
+      });
+    }
+  }
+
+  if (parts.length === 0) return "";
+
+  return {
+    message: { id: "telegram-" + message.message_id, role: "user", parts },
+    externalUserId: message.from ? String(message.from.id) : undefined,
+    externalMessageId: String(message.message_id),
+  };
+}
+
+type TelegramFetchFn = (input: string, init?: Record<string, unknown>) => Promise<Response>;
+
+/**
+ * Post a file back to a Telegram chat: photos via sendPhoto, everything else
+ * via sendDocument, as multipart form data. Returns the new message id.
+ */
+export async function sendTelegramFile(
+  chatId: number,
+  file: { data: Uint8Array; filename: string; mediaType: string },
+  caption?: string,
+  fetchFn: TelegramFetchFn = fetch as TelegramFetchFn,
+): Promise<number> {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  if (!token) {
+    throw new Error("TELEGRAM_BOT_TOKEN is not set");
+  }
+
+  const isPhoto = file.mediaType.startsWith("image/");
+  const method = isPhoto ? "sendPhoto" : "sendDocument";
+  const field = isPhoto ? "photo" : "document";
+
+  const form = new FormData();
+  form.set("chat_id", String(chatId));
+  form.set(field, new Blob([Buffer.from(file.data)], { type: file.mediaType }), file.filename);
+  const trimmedCaption = caption?.trim();
+  if (trimmedCaption) {
+    // Telegram captions are capped at 1024 characters.
+    form.set("caption", trimmedCaption.slice(0, 1024));
+  }
+
+  const response = await fetchFn("https://api.telegram.org/bot" + token + "/" + method, {
+    method: "POST",
+    body: form,
+  });
+  if (!response.ok) {
+    throw new Error("Telegram " + method + " failed with status " + response.status);
+  }
+  const body = (await response.json()) as { ok: boolean; result?: { message_id: number } };
+  if (!body.ok || !body.result) {
+    throw new Error("Telegram " + method + " returned ok=false");
+  }
+  return body.result.message_id;
+}
+
+/**
  * Telegram as a chat frontend for the agent: one durable session per Telegram chat, so a
  * message continues the same conversation and the reply is posted back to that chat.
  */
@@ -102,26 +220,38 @@ export const telegramChannel = chat.channels.custom({
   // The handle is what lets a later turn (one not started by a Telegram delivery) answer
   // into the same chat.
   bind: (event) => (event.message ? { chatId: event.message.chat.id } : null),
-  inbound: (event) => {
-    const message = event.message;
-    // An empty inbound message runs no turn, which is what a photo, sticker or join
-    // update must be.
-    if (!message?.text) {
-      return "";
-    }
-    return {
-      message: message.text,
-      externalUserId: message.from ? String(message.from.id) : undefined,
-      externalMessageId: String(message.message_id),
-    };
+  // Text, media captions, documents, and photos all start a turn; updates with
+  // neither text nor a file (stickers, joins) run nothing.
+  inbound: (event) => parseTelegramInbound(event),
+  // Owned synthetic file URLs resolve to the real bytes here, inside the
+  // connector only — the bot token is never exposed to the model or logs.
+  download: async (url) => downloadTelegramFile(url),
+  // Expose the bound chat id to run() so tools/prompt logic can use it.
+  surface: (ctx) => ({ chatId: ctx.handle?.chatId }),
+  // Attachments produced by tools this turn (exported files) ride along with
+  // the reply text; a file-only turn still posts, a text-only turn is unchanged.
+  outbound: (reply) => {
+    const attachments = collectAttachments(reply.message);
+    if (!reply.text && attachments.length === 0) return null;
+    return { text: reply.text, attachments };
   },
-  outbound: (reply) => (reply.text ? { text: reply.text } : null),
   send: async (message, ctx) => {
     const chatId = ctx.handle?.chatId;
     if (chatId === undefined) {
       throw new Error("Telegram channel delivered a turn with no bound chat id");
     }
-    return { ref: String(await sendTelegramMessage(chatId, message.text)) };
+    let firstMessageId: number | undefined;
+    if (message.text && message.text.trim().length > 0) {
+      firstMessageId = await sendTelegramMessage(chatId, message.text);
+    }
+    const attachments = (message.attachments as AttachmentDescriptor[] | undefined) ?? [];
+    for (const attachment of attachments) {
+      const stored = getAttachment(attachment.id);
+      if (!stored) continue;
+      const sentId = await sendTelegramFile(chatId, stored);
+      firstMessageId ??= sentId;
+    }
+    return { ref: String(firstMessageId ?? 0) };
   },
 });
 
@@ -181,6 +311,35 @@ TOOL SELECTION:
 - Stop as soon as the tools have answered the question; one good source beats
   five calls. Never repeat an identical lookup in the same turn.
 
+FILES, WORKSPACE AND DESKTOP TASKS:
+- The user can attach files (documents, photos, PDFs) with or without a
+  caption; a caption is usually the instruction for that file. Attached files
+  are in the conversation: never say you cannot receive files, cannot see
+  attachments, or that nothing was sent when a file part is present. If an
+  attachment could not be loaded, say so plainly.
+- To sign, edit, convert, extract from, or otherwise work on an attached
+  file, import it into a workspace with sandboxImportFile first, then inspect
+  and process it there with sandboxExec/sandboxCodeRun and the workspace file
+  tools (sandboxListFiles, sandboxReadText, sandboxWriteText). Check what
+  tools exist in the workspace (e.g. 'which pdftk qpdf python3') before
+  assuming; install or script what you need.
+- To return a finished or generated file to the user, verify it in the
+  workspace (exit code, list/read it back, or a screenshot), then
+  sandboxExportFile it: the file is delivered to the user with your reply.
+  Say a file was sent only after the export succeeds; never claim you
+  attached something you did not export.
+- Workspaces are disposable computers: create one with sandboxCreate only
+  when needed, reuse its sandboxId for later steps (and later turns) instead
+  of creating a new one per step, and sandboxDelete it when the task is done
+  unless the user may want to continue in it.
+- Desktop (GUI) tasks: computerStart the desktop, computerScreenshot to see
+  the screen, then computerClick/computerMove/computerDrag/computerScroll/
+  computerType/computerPressKey/computerHotkey, and computerScreenshot again
+  to verify. Coordinates come from the screenshot/display info
+  (computerStatus). Prefer commands and scripts over GUI steps when both work.
+- Verify before reporting done: a successful exit code, the exported file,
+  or a screenshot showing the result — not your intention to do it.
+
 GROUNDING AND SAFETY:
 - Cite the source URL for every live fact (prices, times, availability, odds,
   ratings). Include currency, fees, and the date you checked when relevant.
@@ -209,7 +368,7 @@ export const telegramAgent = chat.agent({
   system: TELEGRAM_SYSTEM_PROMPT,
   // Declared on the config (not only on streamText) so each tool's output
   // survives history re-conversion on later turns; read back in run().
-  tools: firecrawlTools,
+  tools: { ...firecrawlTools, ...sandboxTools },
   run: async ({ messages, tools, signal, streamText }) =>
     // `streamText` is the SDK-managed one from the run argument, never the one from `ai`.
     streamText({

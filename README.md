@@ -9,7 +9,9 @@ Telegram is the chat frontend. A Trigger.dev-hosted webhook verifies each delive
 - **Durable Telegram conversations** — one session per chat id; Trigger.dev replays the transcript into every turn, so a chat continues where it left off.
 - **Proactive live web lookup** — the agent searches, scrapes, maps, and crawls the web on its own for current facts (prices, deals, flights and hotels, restaurant availability, weather, listings, job postings, page contents), cites its sources, and never presents remembered data as if it were just checked. Tool results are capped and deep research is credit-capped (`src/trigger/firecrawl-tools.ts`).
 - **Signed webhook delivery** — Telegram authenticates with a shared-secret header; Trigger.dev verifies every delivery before the agent sees it, and the Telegram `update_id` is the idempotency key against retries.
-- **Chat-safe replies** — plain chat text in the user's language, split at Telegram's 4096-character limit; non-text updates (photos, stickers, joins) are acknowledged and run nothing.
+- **Files in and out** — documents and photos (with or without a caption) start a turn: the file rides along as a model-visible file part, and the agent can import it into a workspace, work on it, and send the finished file back as a Telegram document/photo. Updates with neither text nor file (stickers, joins) still run nothing.
+- **Computer workspace and desktop** — the agent can create a disposable cloud computer, run shell commands and code there, and drive its desktop environment (mouse, keyboard, screenshots) for GUI tasks such as signing or editing a document (`src/trigger/daytona-tools.ts`).
+- **Chat-safe replies** — plain chat text in the user's language, split at Telegram's 4096-character limit.
 
 ## Architecture
 
@@ -29,6 +31,9 @@ flowchart LR
 | `src/index.ts` | Serves the Hono app locally (`PORT`, default 3000) |
 | `src/trigger/telegram.ts` | Webhook endpoint, Telegram channel, system prompt, and the `telegram-agent` |
 | `src/trigger/firecrawl-tools.ts` | Bounded live-web tools exposed to the agent |
+| `src/trigger/daytona-tools.ts` | Workspace/computer-use tools: sandbox lifecycle, exec/code, files, desktop input, screenshots |
+| `src/trigger/telegram-files.ts` | Owned synthetic file URLs; resolves Telegram file_ids to bytes internally |
+| `src/trigger/attachments.ts` | Bounded in-memory registry of files to deliver back to the chat |
 | `src/trigger/generate-text.ts` | Helper behind the temporary `/test/ai` route |
 | `trigger.config.ts` | Trigger.dev project config (Node 24 runtime, retries, task dirs) |
 | `tests/` | Node test suite (`tsx --test`) |
@@ -64,6 +69,7 @@ Read by the Trigger.dev worker, so they belong in the Trigger.dev environment (d
 | `KODEKLOUD_BASE_URL` | No | `https://api.ai.kodekloud.com/v1` | Model endpoint base URL |
 | `KODEKLOUD_MODEL` | No | `tencent/hy4-flash` | Model id |
 | `FIRECRAWL_API_KEY` | For live lookups | — | Enables web search/scrape/crawl/research; without it the web tools reply that lookup is unavailable and the bot answers from the conversation alone |
+| `DAYTONA_API_KEY` | For workspace tasks | — | Enables the workspace/computer-use tools (file work, commands, desktop); without it those tools reply that the workspace is unavailable |
 | `PORT` | No | `3000` | Local Hono server port (`npm run dev`) |
 
 ## Scripts
