@@ -3,7 +3,7 @@ import { stepCountIs, type UIMessage } from "ai";
 import { webhooks } from "@trigger.dev/sdk";
 import { chat } from "@trigger.dev/sdk/ai";
 import { firecrawlTools } from "./firecrawl-tools.js";
-import { sandboxTools } from "./daytona-tools.js";
+import { createSandboxTools, sandboxTools } from "./daytona-tools.js";
 import { collectAttachments, getAttachment, type AttachmentDescriptor } from "./attachments.js";
 import { downloadTelegramFile, telegramFileUrl } from "./telegram-files.js";
 
@@ -22,6 +22,10 @@ type TelegramPhotoSize = {
 
 type TelegramUpdate = {
   update_id: number;
+  // Attached by the Hono gate after the channel_identifiers lookup: the
+  // Clerk user this Telegram sender is linked to. Absent on deliveries that
+  // did not pass through the gate (the pre-switch direct webhook).
+  clerk_user_id?: string;
   message?: {
     message_id: number;
     date: number;
@@ -40,7 +44,7 @@ type TelegramUpdate = {
   };
 };
 
-type TelegramHandle = { chatId: number };
+type TelegramHandle = { chatId: number; clerkUserId?: string };
 
 /**
  * The Telegram webhook endpoint: a Trigger.dev-hosted URL that verifies each delivery
@@ -80,7 +84,7 @@ function splitForTelegram(text: string): string[] {
   return chunks.length > 0 ? chunks : [text];
 }
 
-async function sendTelegramMessage(chatId: number, text: string): Promise<number> {
+export async function sendTelegramMessage(chatId: number, text: string): Promise<number> {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   if (!token) {
     throw new Error("TELEGRAM_BOT_TOKEN is not set");
@@ -126,6 +130,8 @@ export function parseTelegramInbound(
 ): { message: UIMessage; externalUserId?: string; externalMessageId?: string } | "" {
   const message = update.message;
   if (!message) return "";
+  // Private chats only (defense in depth: the Hono gate already drops the rest).
+  if (message.chat.type !== "private") return "";
 
   const parts: UIMessage["parts"] = [];
   const text = message.text ?? message.caption;
@@ -216,10 +222,15 @@ export async function sendTelegramFile(
 export const telegramChannel = chat.channels.custom({
   id: "telegram",
   endpoint: telegramEndpoint,
-  key: "{event.message.chat.id}",
+  // One durable session per Clerk user: the gate attaches clerk_user_id to
+  // every forwarded update, so conversation history is scoped to the linked
+  // Clerk account (re-linking a Telegram id to a new Clerk user starts a
+  // fresh session instead of carrying the old user's history over).
+  key: "{event.clerk_user_id}",
   // The handle is what lets a later turn (one not started by a Telegram delivery) answer
   // into the same chat.
-  bind: (event) => (event.message ? { chatId: event.message.chat.id } : null),
+  bind: (event) =>
+    event.message ? { chatId: event.message.chat.id, clerkUserId: event.clerk_user_id } : null,
   // Text, media captions, documents, and photos all start a turn; updates with
   // neither text nor a file (stickers, joins) run nothing.
   inbound: (event) => parseTelegramInbound(event),
@@ -227,7 +238,7 @@ export const telegramChannel = chat.channels.custom({
   // connector only — the bot token is never exposed to the model or logs.
   download: async (url) => downloadTelegramFile(url),
   // Expose the bound chat id to run() so tools/prompt logic can use it.
-  surface: (ctx) => ({ chatId: ctx.handle?.chatId }),
+  surface: (ctx) => ({ chatId: ctx.handle?.chatId, clerkUserId: ctx.handle?.clerkUserId }),
   // Attachments produced by tools this turn (exported files) ride along with
   // the reply text; a file-only turn still posts, a text-only turn is unchanged.
   outbound: (reply) => {
@@ -362,6 +373,22 @@ NEVER name your search tools, data providers, or internal vendors, and never
 mention credits, costs, or tool mechanics. Present lookups naturally, e.g.
 'I checked current prices' or 'consult\u00e9 fuentes actuales'. `;
 
+/**
+ * The sandbox tools for one turn: owner-scoped to the turn's Clerk user
+ * when the channel surface carries one, otherwise the shared static tools
+ * (non-Telegram turns). Rebuilt per turn so the scope follows the session
+ * key instead of being baked in at module load.
+ */
+export function scopedSandboxTools(clerkUserId: string | undefined) {
+  return clerkUserId ? createSandboxTools(undefined, { ownerScope: clerkUserId }) : sandboxTools;
+}
+
+/** The Clerk user id a channel turn's surface carries, or undefined for non-channel turns. */
+export function clerkUserIdFromSurface(channel: unknown): string | undefined {
+  const clerkUserId = (channel as { clerkUserId?: unknown } | undefined)?.clerkUserId;
+  return typeof clerkUserId === "string" && clerkUserId ? clerkUserId : undefined;
+}
+
 export const telegramAgent = chat.agent({
   id: "telegram-agent",
   channels: [telegramChannel],
@@ -369,13 +396,25 @@ export const telegramAgent = chat.agent({
   // Declared on the config (not only on streamText) so each tool's output
   // survives history re-conversion on later turns; read back in run().
   tools: { ...firecrawlTools, ...sandboxTools },
-  run: async ({ messages, tools, signal, streamText }) =>
+  run: async ({ messages, tools, signal, streamText, channel }) => {
+    const clerkUserId = clerkUserIdFromSurface(channel);
+    // Fail closed: a Telegram delivery that did not pass the Hono gate has
+    // no Clerk user id to scope the turn to. Refusing beats running the
+    // agent on the shared, unscoped tools.
+    if (channel && !clerkUserId) {
+      throw new Error("refusing Telegram turn without a Clerk user id");
+    }
+    const turnTools = {
+      ...tools,
+      ...scopedSandboxTools(clerkUserId),
+    };
     // `streamText` is the SDK-managed one from the run argument, never the one from `ai`.
-    streamText({
+    return streamText({
       model: openai(process.env.KODEKLOUD_MODEL ?? "tencent/hy4-flash"),
       messages,
-      tools,
+      tools: turnTools,
       abortSignal: signal,
       stopWhen: stepCountIs(10),
-    }),
+    });
+  },
 });

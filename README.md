@@ -2,7 +2,7 @@
 
 > A personal AI assistant on Telegram — a durable Trigger.dev `chat.agent` built with the Vercel AI SDK, with proactive live web lookups for prices, availability, news, listings, and page reads.
 
-Telegram is the chat frontend. A Trigger.dev-hosted webhook verifies each delivery, routes it to the `telegram-agent`, and the agent posts its answer back into the same chat. Conversation memory is the agent's built-in transcript storage — one durable session per Telegram chat — so there is no database to run.
+Telegram is the chat frontend. Deliveries land on a Hono gate (Railway) that verifies the Telegram webhook secret, looks the sender up in `channel_identifiers`, and either forwards the update to the Trigger webhook with the sender's Clerk user id attached or — for strangers — starts a Clerk device-authorization linking task instead of running the agent. Conversation memory is the agent's built-in transcript storage, one durable session per Clerk user, so a linked user's history follows their Clerk account rather than a single chat.
 
 ## Features
 
@@ -17,19 +17,28 @@ Telegram is the chat frontend. A Trigger.dev-hosted webhook verifies each delive
 
 ```mermaid
 flowchart LR
-    TG[Telegram chat] -->|message update| WH[Trigger.dev webhook<br/>shared-secret verification]
-    WH --> AG[telegram-agent<br/>chat.agent]
+    TG[Telegram chat] -->|message update| GATE[Hono gate on Railway<br/>secret check + channel_identifiers lookup]
+    GATE -->|linked: forward + clerk_user_id| WH[Trigger webhook<br/>shared-secret verification]
+    GATE -->|stranger: start link task| LINK[clerk-link-telegram task<br/>Clerk device authorization]
+    LINK -->|save link row| DB[(Neon Postgres)]
+    GATE --> DB
+    WH --> AG[telegram-agent<br/>chat.agent, session keyed by Clerk user]
     AG --> M[Model via AI SDK<br/>OpenAI-compatible endpoint]
     AG -->|live lookups| WEB[Web search / scrape / crawl / research]
     AG -->|reply, split at 4096 chars| TG
-    AG -.->|transcript per chat id| ST[(Trigger.dev session storage)]
+    AG -.->|transcript per Clerk user| ST[(Trigger.dev session storage)]
+    AG -.->|sandbox named pa-<clerkUserId>-...| SB[Daytona workspace]
 ```
 
 | Path | Role |
 | --- | --- |
-| `src/app.ts` | Hono app: `/`, `/marco`, and a temporary `/test/ai` diagnostic route |
+| `src/app.ts` | Hono app: `/`, `/marco`, and the `/telegram/webhook` identity gate |
+| `src/telegram-gate.ts` | Gate logic: private-only parsing, secret check, link lookup, forward to Trigger / trigger linking |
+| `src/identity.ts` | `channel_identifiers` store (Drizzle + in-memory): find a sender's Clerk user, save a link |
+| `src/schema.ts` / `src/db.ts` | Drizzle schema (`channel_identifiers`) and the Postgres pool |
 | `src/index.ts` | Serves the Hono app locally (`PORT`, default 3000) |
-| `src/trigger/telegram.ts` | Webhook endpoint, Telegram channel, system prompt, and the `telegram-agent` |
+| `src/trigger/telegram.ts` | Webhook endpoint, Telegram channel (session keyed by `clerk_user_id`), system prompt, and the `telegram-agent` |
+| `src/trigger/clerk-link.ts` | `clerk-link-telegram` task: Clerk device authorization, polling for approval, saving the link row |
 | `src/trigger/firecrawl-tools.ts` | Bounded live-web tools exposed to the agent |
 | `src/trigger/daytona-tools.ts` | Workspace/computer-use tools: sandbox lifecycle, exec/code, files, desktop input, screenshots |
 | `src/trigger/telegram-files.ts` | Owned synthetic file URLs; resolves Telegram file_ids to bytes internally |
@@ -70,6 +79,10 @@ Read by the Trigger.dev worker, so they belong in the Trigger.dev environment (d
 | `KODEKLOUD_MODEL` | No | `tencent/hy4-flash` | Model id |
 | `FIRECRAWL_API_KEY` | For live lookups | — | Enables web search/scrape/crawl/research; without it the web tools reply that lookup is unavailable and the bot answers from the conversation alone |
 | `DAYTONA_API_KEY` | For workspace tasks | — | Enables the workspace/computer-use tools (file work, commands, desktop); without it those tools reply that the workspace is unavailable |
+| `DATABASE_URL` | Yes (linking) | — | Neon Postgres (pooled) for the `channel_identifiers` row the link task saves and reads |
+| `CLERK_PUBLISHABLE_KEY` | Yes (linking) | — | Derives the Clerk Frontend API URL that hosts the device authorization endpoints |
+| `CLERK_SECRET_KEY` | Yes (linking) | — | Verifies the OAuth access token issued after the user approves the device flow |
+| `CLERK_OAUTH_CLIENT_ID` | Yes (linking) | — | Public OAuth app (`personal-assistant Telegram`) used for the device authorization grant; must belong to the same Clerk instance as the keys above |
 | `PORT` | No | `3000` | Local Hono server port (`npm run dev`) |
 
 ## Scripts
@@ -84,45 +97,35 @@ Read by the Trigger.dev worker, so they belong in the Trigger.dev environment (d
 
 > `check:routes` passes `-e ai -e @ai-sdk/openai -e @trigger.dev/sdk`: the Hono CLI bundles the app for ESM, and those packages `require()` Node builtins when imported, which the bundle cannot resolve. Add `-e <package>` for any new runtime dependency that fails with `Dynamic require of "..." is not supported`.
 
-## Registering the webhook with Telegram
+## Deploying the identity gate (order matters)
 
-Telegram needs an HTTPS URL, so the endpoint must be deployed (or served by `trigger dev`) first.
+Telegram must hit the Hono gate on Railway before Trigger, and the Telegram webhook switch is the **last** step: until it happens the bot keeps delivering straight to Trigger. Two different secrets are in play and must never be reused for each other:
 
-1. Deploy the tasks, or run `npx trigger.dev dev`, and wait for the CLI to scan the `telegram` endpoint.
-2. Read the endpoint's **Webhook URL**. It is stable per endpoint, and you can get it from the project's **Webhooks** page or, without opening the dashboard, through the Trigger.dev MCP server (`list_webhook_endpoints`, environment `prod`).
-3. Make sure the endpoint has a signing secret, and keep the exact value. Either use **Generate secret** on the endpoint's Settings tab (copy the value it shows), or let the CLI generate one and save it to your env file:
+- `TELEGRAM_WEBHOOK_SECRET` — Telegram → Railway (the `secret_token` registered with `setWebhook`, checked by the Hono route).
+- `TRIGGER_TELEGRAM_WEBHOOK_SECRET` — Railway → Trigger (must equal the `telegram` endpoint signing secret in Trigger, checked by Trigger on every forwarded delivery).
 
-   ```bash
-   npx trigger.dev webhooks generate-secret telegram
-   ```
-
-   The CLI stores it as `TRIGGER_TELEGRAM_WEBHOOK_SECRET`. Every delivery is rejected while the endpoint has no secret, and a `secret_token` that does not match it is rejected just as strictly.
-4. Register the URL with Telegram. `setWebhook` supersedes whatever URL the bot had before, so an older webhook does not need to be deleted first:
+1. **Neon (database).** Apply the schema to the production database so `channel_identifiers` exists: `npx drizzle-kit push` with `DATABASE_URL_UNPOOLED` pointing at the production branch (local-only variable, not a runtime one).
+2. **Clerk (development instance, for now).** Decision: production traffic uses the **development instance** for the time being — no production instance is created yet. The `personal-assistant Telegram` OAuth application already exists there (public client, device authorization grant enabled, scopes `openid profile email`, consent screen on). Set that instance's `CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY`, plus the app's `client_id` as `CLERK_OAUTH_CLIENT_ID`, in the Trigger production environment — all three must belong to the same instance. Creating the production instance and its own OAuth app is deferred until launch; when that happens, swap all three Trigger variables together.
+3. **Trigger (vars + deploy).** Set the worker variables (see the env table above, including `DATABASE_URL`, `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `CLERK_OAUTH_CLIENT_ID`), then deploy: `npx trigger.dev deploy`. On the telegram endpoint (Webhooks page), make sure the signing secret is set — its value is what Railway needs as `TRIGGER_TELEGRAM_WEBHOOK_SECRET` — and copy the endpoint's **Webhook URL**.
+4. **Railway (vars + deploy).** Set `DATABASE_URL`, `TELEGRAM_WEBHOOK_SECRET`, `TRIGGER_TELEGRAM_WEBHOOK_URL` (step 3), `TRIGGER_TELEGRAM_WEBHOOK_SECRET` (step 3), and `TRIGGER_SECRET_KEY` (keep the existing Railway production value — never overwrite it with the local one). Deploy the Hono service.
+5. **Smoke-test the gate without switching Telegram.** With a known Telegram user id: (a) no link row → `curl -X POST https://<railway>/telegram/webhook -H "x-telegram-bot-api-secret-token: $TELEGRAM_WEBHOOK_SECRET" -d '{"update_id":1,"message":{"message_id":1,"date":0,"text":"hi","from":{"id":<id>,"is_bot":false,"first_name":"T"},"chat":{"id":<id>,"type":"private"}}}'` returns `{"ok":true,"linking":true}` and the link task posts the connect link/code to that chat; (b) insert a `channel_identifiers` row for the test id, repeat, and expect `{"ok":true,"forwarded":true}` with the reply arriving in Telegram.
+6. **Switch the Telegram webhook (last, right after the Trigger deploy).** Direct deliveries have no `clerk_user_id` to key a session on, so do not leave a gap between steps 3 and 6:
 
    ```bash
    curl "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/setWebhook" \
-     -d "url=<webhook url from step 2>" \
-     -d "secret_token=$TRIGGER_TELEGRAM_WEBHOOK_SECRET" \
+     -d "url=https://<railway>/telegram/webhook" \
+     -d "secret_token=$TELEGRAM_WEBHOOK_SECRET" \
      -d 'allowed_updates=["message"]' \
      -d "drop_pending_updates=true"
    ```
 
-   Substitute the dashboard value from step 3 if that is the path you took: the variable only exists after the CLI generated the secret. Sending an empty `secret_token` still returns `ok: true` and still registers the webhook, and then every delivery is rejected as unauthorized.
-5. Confirm what Telegram has stored:
-
-   ```bash
-   curl "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/getWebhookInfo"
-   ```
-
-   Check `url`, that `pending_update_count` drains, and that `last_error_message` is absent.
-6. Send the bot a direct message. The delivery appears on the endpoint's **Deliveries** tab, the run is under the `telegram-agent` task, and the answer arrives in the Telegram chat.
+7. **Verify.** `getWebhookInfo` shows the Railway URL and no `last_error_message`; send the bot a message from an unlinked account and approve the Clerk device flow with Google — the bot replies "Connected", and the next message reaches the agent with its conversation and sandbox scoped to that Clerk user.
 
 ### Webhook security notes
 
-- The webhook signing secret is not read at runtime: this app never compares it. It lives on the endpoint inside Trigger.dev, which verifies every delivery before the agent sees it. `TRIGGER_TELEGRAM_WEBHOOK_SECRET` in the env file exists for one purpose only: passing it to `setWebhook` as `secret_token`. Editing it in the env file changes nothing; rotating the secret in Trigger.dev requires registering the new value with Telegram again.
-- The `shared-secret` header scheme is the path in use, and it works: a delivery carrying `x-telegram-bot-api-secret-token` verifies against the endpoint's signing secret and reaches `telegram-agent`. If deliveries come back rejected as unauthorized, the cause is a mismatch between the two secrets, not the scheme. Set the same value on the endpoint and in the `setWebhook` call, then register the URL again.
-- Do not move the secret into the URL as a query parameter: it would be stored by Telegram, served back by `getWebhookInfo` to anyone holding the bot token, and written into proxy and access logs along the path. Keep it in the header, where Telegram puts it.
-
+- The gate's two secrets are independent: compromising the Telegram→Railway secret does not let a caller forge a Clerk user id at Trigger, and vice versa. Rotate by registering the new value on both sides together (for the Trigger secret: endpoint Settings tab, then update Railway `TRIGGER_TELEGRAM_WEBHOOK_SECRET`; for the Telegram secret: update Railway, then re-run `setWebhook`).
+- The `clerk_user_id` attached to forwarded updates is only trusted because Trigger verifies the endpoint secret on every delivery: never expose `TRIGGER_TELEGRAM_WEBHOOK_SECRET` or the Trigger webhook URL beyond Railway.
+- Do not move any secret into a URL as a query parameter: it would be stored by Telegram, served back by `getWebhookInfo` to anyone holding the bot token, and written into proxy and access logs along the path. Keep it in the header, where Telegram puts it.
 ## Stack
 
 TypeScript · Node.js 22+ · [Hono](https://hono.dev) · [Trigger.dev](https://trigger.dev) (`chat.agent`, webhooks) · [Vercel AI SDK](https://ai-sdk.dev) · [Firecrawl](https://firecrawl.dev) · Zod

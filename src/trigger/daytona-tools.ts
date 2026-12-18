@@ -86,7 +86,31 @@ export type SandboxClient = {
 export type SandboxToolsOptions = {
   /** Resolves chat-attached file URLs to bytes. Defaults to the Telegram downloader. */
   telegramDownloader?: (url: URL) => Promise<TelegramFileDownload | null>;
+  /**
+   * Clerk user id that owns every sandbox these tools touch. When set,
+   * created sandboxes are named under this owner's prefix and tools refuse
+   * sandboxes outside it, so one user's workspace is never reachable from
+   * another user's turn.
+   */
+  ownerScope?: string;
 };
+
+function sanitizeSandboxNamePart(value: string): string {
+  return value.replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
+}
+
+/** Name prefix every sandbox owned by this user carries, e.g. "pa-user_abc-". */
+export function sandboxOwnerPrefix(ownerScope: string): string {
+  return "pa-" + sanitizeSandboxNamePart(ownerScope) + "-";
+}
+
+/** The owned name for a sandbox: the owner prefix plus the requested (or default) name. */
+export function scopedSandboxName(ownerScope: string, requestedName?: string): string {
+  const requested = requestedName ? sanitizeSandboxNamePart(requestedName) : "";
+  return sandboxOwnerPrefix(ownerScope) + (requested || "workspace");
+}
+
+const NOT_OWNER_ERROR = "Workspace not found.";
 
 let defaultClient: SandboxClient | undefined;
 
@@ -163,6 +187,9 @@ function findAttachedFiles(messages: unknown): AttachedFileRef[] {
 
 export function createSandboxTools(injectedClient?: SandboxClient, options: SandboxToolsOptions = {}) {
   const downloadAttached = options.telegramDownloader ?? downloadTelegramFile;
+  const ownerPrefix = options.ownerScope ? sandboxOwnerPrefix(options.ownerScope) : null;
+  const ownedByScope = (sandbox: SandboxLike) =>
+    !ownerPrefix || (typeof sandbox.name === "string" && sandbox.name.startsWith(ownerPrefix));
   // Screenshot base64 by returned-output identity: the model sees the image in
   // this turn (same object), but the huge base64 never lands in the transcript.
   const screenshotData = new WeakMap<object, string>();
@@ -184,6 +211,7 @@ export function createSandboxTools(injectedClient?: SandboxClient, options: Sand
   ) =>
     run(async (client) => {
       const sandbox = await client.v0.get(sandboxId);
+      if (!ownedByScope(sandbox)) return { error: NOT_OWNER_ERROR } as T;
       return operation(client, sandbox);
     });
 
@@ -203,7 +231,8 @@ export function createSandboxTools(injectedClient?: SandboxClient, options: Sand
     }),
     execute: async ({ language, name }) =>
       run(async (client) => {
-        const sandbox = await client.v0.create({ language: language ?? "typescript", ...(name ? { name } : {}) });
+        const finalName = options.ownerScope ? scopedSandboxName(options.ownerScope, name) : name;
+        const sandbox = await client.v0.create({ language: language ?? "typescript", ...(finalName ? { name: finalName } : {}) });
         return sandboxSummary(sandbox);
       }),
   });
@@ -219,6 +248,7 @@ export function createSandboxTools(injectedClient?: SandboxClient, options: Sand
         const iterable = await client.v0.list();
         const sandboxes: ReturnType<typeof sandboxSummary>[] = [];
         for await (const sandbox of iterable) {
+          if (!ownedByScope(sandbox)) continue;
           sandboxes.push(sandboxSummary(sandbox));
           if (sandboxes.length >= max) break;
         }
