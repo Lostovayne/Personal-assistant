@@ -4,6 +4,13 @@
 
 Telegram is the chat frontend. Deliveries land on a Hono gate (Railway) that verifies the Telegram webhook secret, looks the sender up in `channel_identifiers`, and either forwards the update to the Trigger webhook with the sender's Clerk user id attached or — for strangers — starts a Clerk device-authorization linking task instead of running the agent. Conversation memory is the agent's built-in transcript storage, one durable session per Clerk user, so a linked user's history follows their Clerk account rather than a single chat.
 
+## Architecture
+
+<p align="center">
+  <img src="assets/telegram-flow-dark.png" alt="Current flow: a Telegram message reaches the Hono gate on Railway, which checks the webhook secret and looks the sender up in Neon; linked senders are forwarded to the Trigger webhook with their Clerk user id attached and reach the telegram-agent (session and Daytona sandbox scoped to that Clerk user), while strangers start the clerk-link task, which runs Clerk's device authorization flow and saves the link row; the agent's reply goes back to Telegram" width="880">
+</p>
+<p align="center"><i>Current message flow — linked senders reach the agent scoped to their Clerk user; strangers go through Clerk device linking first.</i></p>
+
 ## Features
 
 - **Durable Telegram conversations** — one session per linked Clerk user; Trigger.dev replays the transcript into every turn, so a linked user's history continues where it left off.
@@ -12,13 +19,6 @@ Telegram is the chat frontend. Deliveries land on a Hono gate (Railway) that ver
 - **Files in and out** — documents and photos (with or without a caption) start a turn: the file rides along as a model-visible file part, and the agent can import it into a workspace, work on it, and send the finished file back as a Telegram document/photo. Updates with neither text nor file (stickers, joins) still run nothing.
 - **Computer workspace and desktop** — the agent can create a disposable cloud computer, run shell commands and code there, and drive its desktop environment (mouse, keyboard, screenshots) for GUI tasks such as signing or editing a document (`src/trigger/daytona-tools.ts`).
 - **Chat-safe replies** — plain chat text in the user's language, split at Telegram's 4096-character limit.
-
-## Architecture
-
-<p align="center">
-  <img src="assets/telegram-flow-dark.png" alt="Current flow: a Telegram message reaches the Hono gate on Railway, which checks the webhook secret and looks the sender up in Neon; linked senders are forwarded to the Trigger webhook with their Clerk user id attached and reach the telegram-agent (session and Daytona sandbox scoped to that Clerk user), while strangers start the clerk-link task, which runs Clerk's device authorization flow and saves the link row; the agent's reply goes back to Telegram" width="880">
-</p>
-<p align="center"><i>Current message flow — linked senders reach the agent scoped to their Clerk user; strangers go through Clerk device linking first.</i></p>
 
 ## Quick start
 
