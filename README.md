@@ -20,23 +20,6 @@ Telegram is the chat frontend. Deliveries land on a Hono gate (Railway) that ver
 </p>
 <p align="center"><i>Current message flow — linked senders reach the agent scoped to their Clerk user; strangers go through Clerk device linking first.</i></p>
 
-| Path | Role |
-| --- | --- |
-| `src/app.ts` | Hono app: `/`, `/marco`, and the `/telegram/webhook` identity gate |
-| `src/telegram-gate.ts` | Gate logic: private-only parsing, secret check, link lookup, forward to Trigger / trigger linking |
-| `src/identity.ts` | `channel_identifiers` store (Drizzle + in-memory): find a sender's Clerk user, save a link |
-| `src/schema.ts` / `src/db.ts` | Drizzle schema (`channel_identifiers`) and the Postgres pool |
-| `src/index.ts` | Serves the Hono app locally (`PORT`, default 3000) |
-| `src/trigger/telegram.ts` | Webhook endpoint, Telegram channel (session keyed by `clerk_user_id`), system prompt, and the `telegram-agent` |
-| `src/trigger/clerk-link.ts` | `clerk-link-telegram` task: Clerk device authorization, polling for approval, saving the link row |
-| `src/trigger/firecrawl-tools.ts` | Bounded live-web tools exposed to the agent |
-| `src/trigger/daytona-tools.ts` | Workspace/computer-use tools: sandbox lifecycle, exec/code, files, desktop input, screenshots |
-| `src/trigger/telegram-files.ts` | Owned synthetic file URLs; resolves Telegram file_ids to bytes internally |
-| `src/trigger/attachments.ts` | Bounded in-memory registry of files to deliver back to the chat |
-| `src/trigger/generate-text.ts` | Helper behind the temporary `/test/ai` route |
-| `trigger.config.ts` | Trigger.dev project config (Node 24 runtime, retries, task dirs) |
-| `tests/` | Node test suite (`tsx --test`) |
-
 ## Quick start
 
 **Prerequisites:** Node.js >= 22.12, npm, a Trigger.dev project, a Telegram bot token (from [@BotFather](https://t.me/BotFather)), a model API key, and optionally a Firecrawl API key for live lookups.
