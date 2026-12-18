@@ -80,7 +80,7 @@ function splitForTelegram(text: string): string[] {
   return chunks.length > 0 ? chunks : [text];
 }
 
-async function sendTelegramMessage(chatId: number, text: string): Promise<number> {
+export async function sendTelegramMessage(chatId: number, text: string): Promise<number> {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   if (!token) {
     throw new Error("TELEGRAM_BOT_TOKEN is not set");
