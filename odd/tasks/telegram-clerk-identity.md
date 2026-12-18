@@ -23,7 +23,7 @@ Branch: `feat/telegram-clerk-identity` · Delivery: work-unit commits per sectio
 - T6 Daytona owner scoping in createSandboxTools + tests — inline — done (tests/daytona-owner-scope.test.ts 6/6, existing daytona tests still pass)
 - T7 Create Clerk OAuth app via Clerk CLI (device_authorization_grant_enabled, public, openid/profile/email, consent on) — inline — done: oa_3Nd4IbcuMlln3S2UO9IfDv95lD1 in dev instance ins_3Ncdnxc5oTFS2T3V6w4Q9QRBtmK (client public, device grant on; redirect_uris omitted - API rejects empty string; client_id in local .env as CLERK_OAUTH_CLIENT_ID)
 - T8 Docs: README flow/env/deploy order, .env.example — inline — done (gate architecture, Railway vs Trigger env split, 7-step deploy order with webhook switch last)
-- T9 Full verification: npm test, build, Hono CLI route checks — inline
+- T9 Full verification: npm test, build, Hono CLI route checks — inline — done: npm test 65/65 pass, npm run build exit 0, check:routes lists POST /telegram/webhook alongside / and /marco (hono diff does not accept the -e excludes; routes + app.request tests cover existing-route behavior)
 
 ## Log
 
@@ -34,4 +34,6 @@ Branch: `feat/telegram-clerk-identity` · Delivery: work-unit commits per sectio
 - L5 T4+T7 done: src/trigger/clerk-link.ts task clerk-link-telegram (device request -> Telegram connect message -> wait.for poll -> verify/resolve user id -> upsert row -> Connected message; denied/expired notify + exit; already-linked no-op). OAuth app created via CLI in dev instance; production instance not configured (deploy order in final report must create/init it there too).
 - L6 T5+T6 done: session key {event.clerk_user_id} (SDK normalizes to {body.clerk_user_id}); bind/surface carry clerkUserId; parseTelegramInbound drops non-private; run() builds per-turn owner-scoped sandbox tools from channel.clerkUserId; sandboxCreate names pa-<clerkUserId>-..., withSandbox/list refuse other owners sandboxes. Suites so far 50/50.
 - L7 T8 done.
-- Next: T9 full verification (npm test, build, Hono CLI routes/diff), final Engram mirror + session save.
+- L8 T9 done: full suite 65/65, tsc build clean, Hono routes verified. Remaining pre-existing dirty files (AGENTS.md, generate-text.ts deletion, .agents/hooks, opencode.json) untouched — not part of this feature.
+- Risk: item 2 (security — the Hono gate is now the auth boundary deciding who reaches the agent; two-secret design, timing-safe compare, private-only filter, all pinned by tests; no deploy or webhook switch performed)
+- Next: independent verification (Risk item 2), then final report with Railway/Trigger env vars and deploy order.
