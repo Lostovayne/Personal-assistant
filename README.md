@@ -6,7 +6,7 @@ Telegram is the chat frontend. Deliveries land on a Hono gate (Railway) that ver
 
 ## Features
 
-- **Durable Telegram conversations** — one session per chat id; Trigger.dev replays the transcript into every turn, so a chat continues where it left off.
+- **Durable Telegram conversations** — one session per linked Clerk user; Trigger.dev replays the transcript into every turn, so a linked user's history continues where it left off.
 - **Proactive live web lookup** — the agent searches, scrapes, maps, and crawls the web on its own for current facts (prices, deals, flights and hotels, restaurant availability, weather, listings, job postings, page contents), cites its sources, and never presents remembered data as if it were just checked. Tool results are capped and deep research is credit-capped (`src/trigger/firecrawl-tools.ts`).
 - **Signed webhook delivery** — Telegram authenticates with a shared-secret header; Trigger.dev verifies every delivery before the agent sees it, and the Telegram `update_id` is the idempotency key against retries.
 - **Files in and out** — documents and photos (with or without a caption) start a turn: the file rides along as a model-visible file part, and the agent can import it into a workspace, work on it, and send the finished file back as a Telegram document/photo. Updates with neither text nor file (stickers, joins) still run nothing.
@@ -15,20 +15,10 @@ Telegram is the chat frontend. Deliveries land on a Hono gate (Railway) that ver
 
 ## Architecture
 
-```mermaid
-flowchart LR
-    TG[Telegram chat] -->|message update| GATE[Hono gate on Railway<br/>secret check + channel_identifiers lookup]
-    GATE -->|linked: forward + clerk_user_id| WH[Trigger webhook<br/>shared-secret verification]
-    GATE -->|stranger: start link task| LINK[clerk-link-telegram task<br/>Clerk device authorization]
-    LINK -->|save link row| DB[(Neon Postgres)]
-    GATE --> DB
-    WH --> AG[telegram-agent<br/>chat.agent, session keyed by Clerk user]
-    AG --> M[Model via AI SDK<br/>OpenAI-compatible endpoint]
-    AG -->|live lookups| WEB[Web search / scrape / crawl / research]
-    AG -->|reply, split at 4096 chars| TG
-    AG -.->|transcript per Clerk user| ST[(Trigger.dev session storage)]
-    AG -.->|sandbox named pa-<clerkUserId>-...| SB[Daytona workspace]
-```
+<p align="center">
+  <img src="assets/telegram-flow-dark.png" alt="Current flow: a Telegram message reaches the Hono gate on Railway, which checks the webhook secret and looks the sender up in Neon; linked senders are forwarded to the Trigger webhook with their Clerk user id attached and reach the telegram-agent (session and Daytona sandbox scoped to that Clerk user), while strangers start the clerk-link task, which runs Clerk's device authorization flow and saves the link row; the agent's reply goes back to Telegram" width="880">
+</p>
+<p align="center"><i>Current message flow — linked senders reach the agent scoped to their Clerk user; strangers go through Clerk device linking first.</i></p>
 
 | Path | Role |
 | --- | --- |
