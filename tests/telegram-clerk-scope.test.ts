@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  clerkUserIdFromSurface,
   parseTelegramInbound,
   scopedSandboxTools,
   telegramChannel,
@@ -59,6 +60,14 @@ test("surface exposes the Clerk user id to run()", () => {
     surface({ handle: { chatId: 99, clerkUserId: "user_abc" } }),
     { chatId: 99, clerkUserId: "user_abc" },
   );
+});
+
+test("clerkUserIdFromSurface only accepts a non-empty string clerkUserId", () => {
+  assert.equal(clerkUserIdFromSurface(undefined), undefined);
+  assert.equal(clerkUserIdFromSurface({}), undefined);
+  assert.equal(clerkUserIdFromSurface({ clerkUserId: "user_abc" }), "user_abc");
+  assert.equal(clerkUserIdFromSurface({ clerkUserId: 123 }), undefined);
+  assert.equal(clerkUserIdFromSurface({ clerkUserId: "" }), undefined);
 });
 
 test("scopedSandboxTools falls back to the static tools without a Clerk user", () => {

@@ -383,6 +383,12 @@ export function scopedSandboxTools(clerkUserId: string | undefined) {
   return clerkUserId ? createSandboxTools(undefined, { ownerScope: clerkUserId }) : sandboxTools;
 }
 
+/** The Clerk user id a channel turn's surface carries, or undefined for non-channel turns. */
+export function clerkUserIdFromSurface(channel: unknown): string | undefined {
+  const clerkUserId = (channel as { clerkUserId?: unknown } | undefined)?.clerkUserId;
+  return typeof clerkUserId === "string" && clerkUserId ? clerkUserId : undefined;
+}
+
 export const telegramAgent = chat.agent({
   id: "telegram-agent",
   channels: [telegramChannel],
@@ -391,10 +397,16 @@ export const telegramAgent = chat.agent({
   // survives history re-conversion on later turns; read back in run().
   tools: { ...firecrawlTools, ...sandboxTools },
   run: async ({ messages, tools, signal, streamText, channel }) => {
-    const clerkUserId = (channel as { clerkUserId?: unknown } | undefined)?.clerkUserId;
+    const clerkUserId = clerkUserIdFromSurface(channel);
+    // Fail closed: a Telegram delivery that did not pass the Hono gate has
+    // no Clerk user id to scope the turn to. Refusing beats running the
+    // agent on the shared, unscoped tools.
+    if (channel && !clerkUserId) {
+      throw new Error("refusing Telegram turn without a Clerk user id");
+    }
     const turnTools = {
       ...tools,
-      ...scopedSandboxTools(typeof clerkUserId === "string" ? clerkUserId : undefined),
+      ...scopedSandboxTools(clerkUserId),
     };
     // `streamText` is the SDK-managed one from the run argument, never the one from `ai`.
     return streamText({

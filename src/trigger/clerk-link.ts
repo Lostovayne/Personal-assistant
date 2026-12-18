@@ -194,19 +194,26 @@ export async function resolveClerkUserIdFromTokens(args: {
 
 const DEVICE_SCOPE = "openid profile email";
 
+const CONNECTED_MESSAGE =
+  "Connected. This Telegram account is now linked to your Clerk account - send your next message and we are good to go.";
+
 export const clerkLinkTask = task({
   id: "clerk-link-telegram",
   maxDuration: 900,
   run: async (payload: { telegramUserId: string; chatId: number }) => {
     const publishableKey = process.env.CLERK_PUBLISHABLE_KEY;
     const clientId = process.env.CLERK_OAUTH_CLIENT_ID;
-    if (!publishableKey || !clientId) {
-      throw new Error("CLERK_PUBLISHABLE_KEY / CLERK_OAUTH_CLIENT_ID not set");
+    const secretKey = process.env.CLERK_SECRET_KEY;
+    if (!publishableKey || !clientId || !secretKey) {
+      throw new Error("CLERK_PUBLISHABLE_KEY / CLERK_OAUTH_CLIENT_ID / CLERK_SECRET_KEY not set");
     }
 
     const store = createDrizzleChannelStore(db);
     const alreadyLinked = await store.findClerkUserId("telegram", payload.telegramUserId);
     if (alreadyLinked) {
+      // A retry after a failed confirmation lands here; resend it so the
+      // user is not left thinking the link never completed.
+      await sendTelegramMessage(payload.chatId, CONNECTED_MESSAGE);
       return { status: "already-linked" as const, clerkUserId: alreadyLinked };
     }
 
@@ -242,21 +249,14 @@ export const clerkLinkTask = task({
       return { status: "expired" as const };
     }
 
-    const secretKey = process.env.CLERK_SECRET_KEY;
     const clerkUserId = await resolveClerkUserIdFromTokens({
       accessToken: poll.accessToken,
       idToken: poll.idToken,
-      verify: (accessToken) =>
-        secretKey
-          ? verifyAccessToken({ secretKey, accessToken })
-          : Promise.resolve(null),
+      verify: (accessToken) => verifyAccessToken({ secretKey, accessToken }),
     });
 
     await store.upsertLink("telegram", payload.telegramUserId, clerkUserId);
-    await sendTelegramMessage(
-      payload.chatId,
-      "Connected. This Telegram account is now linked to your Clerk account - send your next message and we are good to go.",
-    );
+    await sendTelegramMessage(payload.chatId, CONNECTED_MESSAGE);
     return { status: "linked" as const, clerkUserId };
   },
 });
