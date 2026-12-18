@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  buildBillingRequiredMessage,
   handleTelegramWebhook,
+  hasActivePlanSlug,
   parsePrivateSender,
+  resolveAccountPortalBillingUrl,
   type TelegramGateDeps,
 } from "../src/telegram-gate.ts";
 import { createMemoryChannelStore } from "../src/identity.ts";
@@ -123,6 +126,97 @@ test("Hono route forwards a linked sender when the secret matches", async () => 
   });
   assert.equal(res.status, 200);
   assert.equal(calls.forwarded.length, 1);
+});
+
+
+test("linked Pro sender is forwarded to Trigger as before", async () => {
+  const { calls, deps } = makeDeps();
+  await deps.store.upsertLink("telegram", "1234", "user_abc");
+  let checkedFor: string | undefined;
+  deps.hasActiveProPlan = async (clerkUserId) => {
+    checkedFor = clerkUserId;
+    return true;
+  };
+  deps.sendTelegramMessage = async () => {
+    throw new Error("must not send billing message to Pro users");
+  };
+  const result = await handleTelegramWebhook(privateUpdate(), deps);
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body, { ok: true, forwarded: true });
+  assert.equal(checkedFor, "user_abc");
+  assert.equal(calls.forwarded.length, 1);
+  assert.equal(calls.links.length, 0);
+});
+
+test("linked sender without Pro gets the Account Portal billing link and is never forwarded", async () => {
+  const { calls, deps } = makeDeps();
+  await deps.store.upsertLink("telegram", "1234", "user_abc");
+  const sent: Array<{ chatId: number; text: string }> = [];
+  deps.hasActiveProPlan = async () => false;
+  deps.accountPortalBillingUrl = "https://primary-example.clerk.accounts.dev/user";
+  deps.sendTelegramMessage = async (chatId, text) => {
+    sent.push({ chatId, text });
+  };
+  const result = await handleTelegramWebhook(privateUpdate(), deps);
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body, { ok: true, billingRequired: true });
+  assert.equal(calls.forwarded.length, 0);
+  assert.equal(calls.links.length, 0);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]?.chatId, 1234);
+  assert.match(sent[0]?.text ?? "", /https:\/\/primary-example\.clerk\.accounts\.dev\/user/);
+});
+
+test("billing check failure surfaces as 502 and forwards nothing", async () => {
+  const { calls, deps } = makeDeps();
+  await deps.store.upsertLink("telegram", "1234", "user_abc");
+  deps.hasActiveProPlan = async () => {
+    throw new Error("clerk billing api down");
+  };
+  const result = await handleTelegramWebhook(privateUpdate(), deps);
+  assert.equal(result.status, 502);
+  assert.equal(calls.forwarded.length, 0);
+});
+
+test("unlinked sender keeps the linking flow and never hits the billing check", async () => {
+  const { calls, deps } = makeDeps();
+  let checked = false;
+  deps.hasActiveProPlan = async () => {
+    checked = true;
+    return false;
+  };
+  const result = await handleTelegramWebhook(privateUpdate(), deps);
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body, { ok: true, linking: true });
+  assert.equal(checked, false);
+  assert.deepEqual(calls.links, [{ telegramUserId: "1234", chatId: 1234 }]);
+});
+
+test("hasActivePlanSlug only counts an active item for the requested slug", () => {
+  const payload = {
+    subscription_items: [
+      { plan: { slug: "free_user" }, status: "active" },
+      { plan: { slug: "pro" }, status: "active" },
+    ],
+  };
+  assert.equal(hasActivePlanSlug(payload, "pro"), true);
+  assert.equal(hasActivePlanSlug(payload, "enterprise"), false);
+  const pastDue = { items: [{ plan: { slug: "pro" }, status: "past_due" }] };
+  assert.equal(hasActivePlanSlug(pastDue, "pro"), false);
+  assert.equal(hasActivePlanSlug(null, "pro"), false);
+  assert.equal(hasActivePlanSlug({}, "pro"), false);
+});
+
+test("resolveAccountPortalBillingUrl decodes the /user portal URL from a publishable key", () => {
+  const host = "primary-example.clerk.accounts.dev";
+  const key = "pk_test_" + Buffer.from(host + "$").toString("base64");
+  assert.equal(resolveAccountPortalBillingUrl(key), "https://" + host + "/user");
+  assert.throws(() => resolveAccountPortalBillingUrl(undefined));
+  assert.throws(() => resolveAccountPortalBillingUrl("pk_test_not-base64-$"));
+});
+
+test("billing required message carries the portal link", () => {
+  assert.match(buildBillingRequiredMessage("https://x.clerk.accounts.dev/user"), /\/user/);
 });
 
 test("existing routes still answer", async () => {
