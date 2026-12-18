@@ -1,0 +1,21 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "permission": {
+    "bash": {
+      "clerk": "allow",
+      "clerk *": "allow",
+      "npx clerk": "allow",
+      "npx clerk *": "allow",
+      "npx clerk@*": "allow",
+      "npx -y clerk": "allow",
+      "npx -y clerk *": "allow",
+      "npx -y clerk@*": "allow",
+      "bunx clerk": "allow",
+      "bunx clerk *": "allow",
+      "bunx clerk@*": "allow",
+      "pnpm dlx clerk": "allow",
+      "pnpm dlx clerk *": "allow",
+      "pnpm dlx clerk@*": "allow"
+    }
+  }
+}

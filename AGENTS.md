@@ -21,3 +21,7 @@ This project has Trigger.dev agent skills installed in `.agents/skills/`. Before
 ## Railway environment variable sync rule
 
 Never override Railway's `TRIGGER_SECRET_KEY` with our local value when syncing environment variables via the `use-railway` skill. `TRIGGER_SECRET_KEY` is production-only and must always be excluded from sync.
+
+## Database schema (Drizzle)
+
+Do not use Drizzle migrations (`drizzle-kit generate` / `migrate`). Prefer `drizzle-kit push` to apply the schema in `src/schema.ts` directly to the database.
